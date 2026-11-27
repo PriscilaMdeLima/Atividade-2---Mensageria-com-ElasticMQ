@@ -1,0 +1,10 @@
+# Sobe o ElasticMQ (fila compatível com o Amazon SQS) com um comando:
+#   docker compose up
+# Equivale ao "docker run" do enunciado:
+#   docker run --rm -p 9324:9324 softwaremill/elasticmq-native
+services:
+  elasticmq:
+    image: softwaremill/elasticmq-native
+    ports:
+      - "9324:9324"   # API compatível com o SQS
+      - "9325:9325"   # painel web do ElasticMQ (opcional, para ver as filas)
