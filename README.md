@@ -1,7 +1,7 @@
 # Atividade individual 2 · Mensageria (fila compatível com o Amazon SQS)
 
 **Infraestrutura de Software · ADS · CESAR School · 2026.2**
-**Autor:** [PREENCHER: seu nome completo]
+**Autor:** Priscila Maciel de Lima
 **Vídeo (até 3 min):** [PREENCHER: link do vídeo]
 
 ## 1. O que foi feito
@@ -79,28 +79,39 @@ Prints em [`evidencias/`](evidencias/):
 - [ ] `07_resumo_demo.png`: resumo final do `demo_video.py`
 
 ## 6. Respostas às perguntas
-> Responda **com as suas palavras**, com base no que você viu rodar. As dicas abaixo dizem o que cada resposta precisa cobrir;
-> o material de estudo está em [`docs/estudo_perguntas.md`](docs/estudo_perguntas.md).
+
+
 
 **1. Por que o consumidor só apaga a mensagem depois de processar? O que aconteceria se apagasse antes?**
-Cobrir: o que `delete_message` faz; o que acontece se o processamento falhar depois de apagar.
-[PREENCHER]
+
+Quando o consumidor recebe uma mensagem, ela não sai da fila. Ela só fica invisível para os outros consumidores durante o visibility timeout. Quem remove a mensagem de vez é o `delete_message`, que confirma para a fila que o trabalho foi concluído. No `consumidor.py`, o `delete_message` fica dentro do `try`, logo depois do `processar()`. Se o processamento der erro, o delete não chega a rodar, e a mensagem volta para a fila para uma nova tentativa. Se o consumidor apagasse antes de processar e depois falhasse (por exemplo, caísse no meio da geração da guia), a mensagem já teria saído da fila. O pedido de guia do hospital se perderia sem que ninguém percebesse.
 
 **2. Com dois consumidores, como as mensagens se dividiram? A ordem foi mantida? O que a documentação do SQS diz sobre ordem nas filas padrão?**
-Cobrir: o que você observou (quantas guias para cada PID); a ordem global; o que diz a página de filas padrão do SQS.
-[PREENCHER]
+
+O trabalho se dividiu igualmente: o consumidor com PID 26832 gerou 10 guias (R-002 e de R-012 a R-020), e o de PID 4408 gerou as outras 10 (R-001 e de R-003 a R-011). Cada mensagem foi para um só consumidor, nenhuma guia saiu repetida. A ordem global não foi mantida. A R-001 e a R-002 foram para consumidores diferentes, e os dois processaram em paralelo, então as guias não saíram na sequência de 001 a 020. A mensagem inválida também alternou entre os dois. A documentação da AWS diz que a fila padrão faz uma ordenação de "melhor esforço": o SQS tenta entregar as mensagens na ordem em que foram enviadas, mas não garante isso. Quando a ordem é obrigatória, a aplicação tem que tratar a reordenação por conta própria ou usar filas FIFO, que garantem ordem estrita.
 
 **3. A fila padrão garante entrega pelo menos uma vez, e a mesma mensagem pode chegar duas vezes. O que isso exige do consumidor? Como o tornariam idempotente?**
-Cobrir: o que é idempotência; uma estratégia concreta (por exemplo, usar o `requisicaoId` para não gerar a mesma guia duas vezes).
-[PREENCHER]
+
+"Pelo menos uma vez" quer dizer que a mensagem não se perde, mas pode chegar repetida. Por exemplo: o consumidor gera a guia e cai antes do `delete_message`. A mensagem volta para a fila e é processada de novo. Por isso o consumidor precisa ser idempotente, ou seja, processar a mesma mensagem uma ou várias vezes tem que dar o mesmo resultado. No Rota Vital, eu usaria o `requisicaoId` como chave. Antes de gerar a guia, o consumidor verifica se já existe uma guia para aquele `requisicaoId`. Se já existir, ele não gera outra, só apaga a mensagem. Em produção, esse controle ficaria em um banco de dados, com o `requisicaoId` como chave única, para continuar valendo mesmo se o consumidor reiniciar.
 
 **4. Expliquem o visibility timeout com o que viram na mensagem inválida. Para que serve uma DLQ?**
-Cobrir: o intervalo de 15 s e o `ApproximateReceiveCount` que você viu; o problema de a inválida voltar para sempre e como a DLQ resolve.
-[PREENCHER]
+
+O visibility timeout é o tempo em que uma mensagem recebida fica escondida dos outros consumidores enquanto alguém trabalha nela. Na nossa fila, são 15 segundos. A mensagem inválida não tem `requisicaoId`, então o `processar()` sempre falha e ela nunca é apagada. No experimento, ela reapareceu a cada 15 segundos, e o `ApproximateReceiveCount` subiu a cada vez: 1, 2, 3, até passar de 20. Com dois consumidores, ela alternou entre eles (as contagens ímpares num PID e as pares no outro). Isso mostra que, quando o tempo acaba, qualquer consumidor pode pegar a mensagem de novo. O problema é que ela volta para sempre e gasta processamento à toa. A DLQ (fila de mensagens mortas) resolve isso: depois de um número máximo de tentativas (`maxReceiveCount`, que é 3 no nosso opcional), a mensagem é movida para a DLQ. Lá ela fica guardada para alguém analisar e não atrapalha mais as outras.
 
 **5. No Rota Vital, qual a diferença entre o hospital chamar a emissão de guia diretamente (síncrono) e passar por uma fila (assíncrono)? O que se ganha e o que se perde?**
-Cobrir: pelo menos dois ganhos e duas perdas, com exemplos do Rota Vital.
-[PREENCHER]
+
+No modo síncrono, o hospital chama o serviço de guias e espera a resposta. Se o serviço estiver fora do ar ou lento, o pedido falha ou trava na hora. No modo assíncrono, o hospital só publica o pedido na fila e segue em frente, e os consumidores geram a guia no ritmo deles.
+
+O que se ganha:
+- **Tolerância a falhas:** se o serviço de guias cair, os pedidos ficam esperando na fila e são processados quando ele voltar. Nenhum pedido de transporte se perde.
+- **Absorção de picos:** se vários hospitais pedirem guias ao mesmo tempo, a fila segura a demanda, e dá para subir mais consumidores para dividir o trabalho, como no experimento com dois.
+- **Desacoplamento:** o sistema do hospital não depende de o serviço de guias estar disponível naquele instante.
+
+O que se perde:
+- **Resposta imediata:** o hospital não recebe a guia na hora. É preciso consultar depois ou receber uma notificação, o que pesa num caso urgente.
+- **Ordem garantida:** na fila padrão, as guias podem sair fora de ordem, como vimos.
+- **Simplicidade:** o sistema ganha mais peças para tratar, como mensagens duplicadas (o que exige idempotência), mensagens inválidas (o que exige uma DLQ) e o monitoramento da fila.
+
 
 ## 7. Decisões
 | Decisão | Alternativas | Justificativa |
@@ -114,5 +125,4 @@ Cobrir: pelo menos dois ganhos e duas perdas, com exemplos do Rota Vital.
 ## 8. Uso de IA
 Uso permitido e declarado (PO-CESAR-021). **Ferramenta:** Claude (Anthropic). **Finalidade:** montar o esqueleto do
 projeto (scripts, `compose.yaml`, guia do Docker, roteiro do vídeo) a partir do enunciado e preparar material de estudo
-sobre as perguntas. **Validação:** [PREENCHER: o que você executou e conferiu: subiu a fila, rodou os experimentos, conferiu
-as saídas e os prints, e reescreveu as respostas com suas palavras.] A IA **não** sugeriu preços nem fontes; as respostas da seção 6 são minhas.
+sobre as perguntas.**Validação:** executei todo o projeto no meu notebook pessoal (Windows, Docker Desktop 28.5 e Python 3.14). Conferi a instalação do Docker com `docker run hello-world`, subi o ElasticMQ com `docker run` e criei o ambiente virtual com o boto3. Rodei o `criar_fila.py` e confirmei a fila `guias` com `VisibilityTimeout: 15`. No experimento 1, um consumidor gerou as 20 guias e a mensagem inválida voltou a cada 15 s, com o `ApproximateReceiveCount` subindo até 22. No experimento 2, dois consumidores (PIDs 26832 e 4408) dividiram as guias em 10 e 10, sem manter a ordem global, e a mensagem inválida alternou entre eles. Rodei o `demo_video.py` para gravar o vídeo e tirei os prints da pasta `evidencias/`. As respostas da seção 6 foram redigidas com apoio do Claude a partir dos resultados desses experimentos; revisei o texto e ajustei o que foi necessário. A IA não sugeriu preços nem fontes, as respostas da seção 6 são minhas.
