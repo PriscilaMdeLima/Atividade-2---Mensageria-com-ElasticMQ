@@ -2,7 +2,7 @@
 
 **Infraestrutura de Software · ADS · CESAR School · 2026.2**
 **Autor:** Priscila Maciel de Lima
-**Vídeo (até 3 min):** [PREENCHER: link do vídeo]
+**Vídeo (até 3 min):** [[https://youtu.be/UkqHlr2N3pE?feature=shared]]
 
 ## 1. O que foi feito
 Uma comunicação assíncrona com fila para o **Rota Vital**: um **produtor** publica pedidos de guia de transporte,
